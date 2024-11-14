@@ -9,24 +9,30 @@ use Lens\Bundle\LpmBundle\Package\Itec\Exercise;
 use Lens\Bundle\LpmBundle\Package\Package;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\File\File;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Serializer\SerializerInterface;
 use Symfony\Component\Uid\Uuid;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Symfony\Contracts\HttpClient\ResponseInterface;
 use Symfony\Contracts\HttpClient\ResponseStreamInterface;
+use ZipArchive;
 
 class LpmHttpClient implements HttpClientInterface
 {
+    private HttpClientInterface $httpClient;
+
     public function __construct(
-        private HttpClientInterface $httpClient,
+        HttpClientInterface $httpClient,
         private SerializerInterface $serializer,
+        array $options = [],
     ) {
+        $this->httpClient = $httpClient->withOptions($options);
     }
 
     public function list(): array
     {
-        $packages = $this->request('GET', 'list')->toArray();
+        $packages = $this->get('list')->toArray();
         if (empty($packages['items'])) {
             return [];
         }
@@ -34,10 +40,9 @@ class LpmHttpClient implements HttpClientInterface
         return $this->denormalizePackages($packages['items']);
     }
 
-
     public function documents(): array
     {
-        $packages = $this->request('GET', 'list/document')->toArray();
+        $packages = $this->get('list/document')->toArray();
         if (empty($packages['items'])) {
             return [];
         }
@@ -47,7 +52,7 @@ class LpmHttpClient implements HttpClientInterface
 
     public function exams(): array
     {
-        $packages = $this->request('GET', 'list/exam')->toArray();
+        $packages = $this->get('list/exam')->toArray();
         if (empty($packages['items'])) {
             return [];
         }
@@ -57,7 +62,7 @@ class LpmHttpClient implements HttpClientInterface
 
     public function exercises(): array
     {
-        $packages = $this->request('GET', 'list/exercise')->toArray();
+        $packages = $this->get('list/exercise')->toArray();
         if (empty($packages['items'])) {
             return [];
         }
@@ -67,7 +72,7 @@ class LpmHttpClient implements HttpClientInterface
 
     public function assessments(): array
     {
-        $packages = $this->request('GET', 'list/assessment')->toArray();
+        $packages = $this->get('list/assessment')->toArray();
         if (empty($packages['items'])) {
             return [];
         }
@@ -81,7 +86,7 @@ class LpmHttpClient implements HttpClientInterface
             $package = $package->id;
         }
 
-        $response = $this->httpClient->request('GET', 'download/'.$package);
+        $response = $this->get('download/'.$package);
         if (Response::HTTP_OK !== $response->getStatusCode()) {
             throw new RuntimeException('Failed to download lpm package!');
         }
@@ -103,7 +108,7 @@ class LpmHttpClient implements HttpClientInterface
             $sourcePath = $sourcePath->getRealPath();
         }
 
-        $zip = new \ZipArchive();
+        $zip = new ZipArchive();
         if (!$zip->open($sourcePath)) {
             throw new RuntimeException(sprintf(
                 'Invalid or unable to open ZIP archive "%s".',
@@ -129,7 +134,7 @@ class LpmHttpClient implements HttpClientInterface
             $package = $package->id;
         }
 
-        $response = $this->httpClient->request('DELETE', 'delete/'.$package);
+        $response = $this->request(Request::METHOD_DELETE, 'delete/'.$package);
 
         if (Response::HTTP_FORBIDDEN === $response->getStatusCode()) {
             throw new RuntimeException(sprintf(
@@ -161,6 +166,11 @@ class LpmHttpClient implements HttpClientInterface
         });
     }
 
+    public function get(string $url, array $options = []): ResponseInterface
+    {
+        return $this->request(Request::METHOD_GET, $url, $options);
+    }
+
     public function request(string $method, string $url, array $options = []): ResponseInterface
     {
         return $this->httpClient->request($method, $url, $options);
@@ -171,8 +181,10 @@ class LpmHttpClient implements HttpClientInterface
         return $this->httpClient->stream($responses, $timeout);
     }
 
-    public function withOptions(array $options)
+    public function withOptions(array $options): static
     {
-        return $this->httpClient->withOptions($options);
+        $this->httpClient = $this->httpClient->withOptions($options);
+
+        return $this;
     }
 }
