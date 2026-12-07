@@ -1,17 +1,18 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Symfony\Component\DependencyInjection\Loader\Configurator;
 
-use Lens\Bundle\LpmBundle\LpmHttpClient;
-use Symfony\Component\Serializer\SerializerInterface;
+use Lens\Bundle\LpmBundle\Lpm;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
-return static function (ContainerConfigurator $container) {
+return static function (ContainerConfigurator $container): void {
     $container->services()
-        ->set(LpmHttpClient::class)
-        ->args([
-            service(HttpClientInterface::class),
-            service(SerializerInterface::class),
-            abstract_arg('options'),
-        ]);
+        ->set('lens_lpm.http_client', HttpClientInterface::class)
+            ->factory([service(HttpClientInterface::class), 'withOptions'])
+            ->args([abstract_arg('options')])
+
+        ->set(Lpm::class)
+            ->args([service('lens_lpm.http_client'), abstract_arg('token')]);
 };

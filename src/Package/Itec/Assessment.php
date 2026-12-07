@@ -1,8 +1,12 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Lens\Bundle\LpmBundle\Package\Itec;
 
-class Assessment extends ItecPackage
+use Lens\Bundle\LpmBundle\PackageType;
+
+final readonly class Assessment extends ItecPackage
 {
-    public const TYPE = 'assessment';
+    public const PackageType TYPE = PackageType::Assessment;
 }

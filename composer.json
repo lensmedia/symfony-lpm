@@ -1,23 +1,33 @@
 {
     "name": "lensmedia/symfony-lpm",
-    "description": "Lens Package Manager related things to make life easier.",
+    "description": "Client for the Lens Package Manager API.",
     "type": "symfony-bundle",
+    "license": "proprietary",
+    "authors": [
+        {
+            "name": "Jenne van der Meer",
+            "email": "j.vandermeer@lensmedia.nl"
+        }
+    ],
+    "require": {
+        "php": ">=8.4",
+        "ext-zip": "*",
+        "symfony/framework-bundle": "^8.0",
+        "symfony/http-client": "^8.0",
+        "symfony/uid": "^8.0"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^13.4",
+        "friendsofphp/php-cs-fixer": "^3.95"
+    },
     "autoload": {
         "psr-4": {
             "Lens\\Bundle\\LpmBundle\\": "src/"
         }
     },
-    "authors": [
-        {
-            "name": "Jenne van der Meer",
-            "email": "jennevdmeer@impulze.net"
+    "autoload-dev": {
+        "psr-4": {
+            "Lens\\Bundle\\LpmBundle\\Tests\\": "tests/"
         }
-    ],
-    "require": {
-        "ext-zip": "*",
-        "symfony/serializer": "*",
-        "symfony/framework-bundle": "*",
-        "symfony/http-client": "*",
-        "symfony/uid": "*"
     }
 }
