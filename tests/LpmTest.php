@@ -21,6 +21,7 @@ final class LpmTest extends TestCase
 {
     private const string EXAM_ID = 'a7de60c2-e9c3-4b77-9947-985b151852cc';
     private const string DOCUMENT_ID = '00025904-b370-4a97-af33-b30847c1e930';
+    private const string ROOT = 'https://lpm.test/api/v1/';
     private const string TOKEN = 'lpm_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
     /** @var list<string> */
@@ -44,24 +45,37 @@ final class LpmTest extends TestCase
 
     public function testTokenIsCheckedAndKeptOutOfDumps(): void
     {
-        $client = new MockHttpClient([], 'https://lpm.test/api/v1/');
+        $client = new MockHttpClient();
 
         foreach ([self::TOKEN.' ', "\r".self::TOKEN] as $padded) {
-            new Lpm($client, $padded);
+            new Lpm($client, self::ROOT, $padded);
         }
 
         foreach (['lpm_short', self::TOKEN.'"', 'lpm_'.str_repeat('é', 64)] as $invalid) {
             try {
-                new Lpm($client, $invalid);
+                new Lpm($client, self::ROOT, $invalid);
                 self::fail('No exception thrown.');
             } catch (LpmException $exception) {
                 self::assertStringNotContainsString($invalid, $exception->getMessage());
             }
         }
 
-        $lpm = new Lpm($client, self::TOKEN);
+        $lpm = new Lpm($client, self::ROOT, self::TOKEN);
         self::assertStringNotContainsString(self::TOKEN, print_r($lpm, true));
         self::assertStringNotContainsString(self::TOKEN, var_export($lpm, true));
+    }
+
+    public function testRootWorksWithAndWithoutATrailingSlash(): void
+    {
+        foreach (['https://lpm.test/api/v1', 'https://lpm.test/api/v1/', ' https://lpm.test/api/v1// '] as $root) {
+            $client = new MockHttpClient(function (string $method, string $url): JsonMockResponse {
+                self::assertSame('https://lpm.test/api/v1/types', $url);
+
+                return new JsonMockResponse(['types' => ['exam']]);
+            });
+
+            self::assertSame([PackageType::Exam], new Lpm($client, $root, self::TOKEN)->types());
+        }
     }
 
     public function testPackagesFiltersInTheQuery(): void
@@ -72,9 +86,9 @@ final class LpmTest extends TestCase
             self::assertSame('https://lpm.test/api/v1/packages?filter[course]=B&filter[locale][0]=nl_NL&filter[locale][1]=en_GB&filter[type]=exam', $url);
 
             return new JsonMockResponse(['items' => [self::exam()]]);
-        }, 'https://lpm.test/api/v1/');
+        });
 
-        $packages = new Lpm($client, self::TOKEN)->packages(PackageType::Exam, ['course' => 'B', 'locale' => ['nl_NL', 'en_GB']]);
+        $packages = new Lpm($client, self::ROOT, self::TOKEN)->packages(PackageType::Exam, ['course' => 'B', 'locale' => ['nl_NL', 'en_GB']]);
 
         self::assertSame([self::EXAM_ID], array_keys($packages));
         $exam = $packages[self::EXAM_ID];
@@ -95,9 +109,9 @@ final class LpmTest extends TestCase
             self::assertSame(['filter' => ['id' => [self::EXAM_ID, self::DOCUMENT_ID]]], json_decode($options['body'], true));
 
             return new JsonMockResponse(['items' => [self::exam(), self::document()]]);
-        }, 'https://lpm.test/api/v1/');
+        });
 
-        $packages = new Lpm($client, self::TOKEN)->findMany([Uuid::fromString(self::EXAM_ID), self::DOCUMENT_ID]);
+        $packages = new Lpm($client, self::ROOT, self::TOKEN)->findMany([Uuid::fromString(self::EXAM_ID), self::DOCUMENT_ID]);
 
         self::assertInstanceOf(Exam::class, $packages[self::EXAM_ID]);
         self::assertInstanceOf(Document::class, $packages[self::DOCUMENT_ID]);
@@ -109,7 +123,7 @@ final class LpmTest extends TestCase
         $lpm = new Lpm(new MockHttpClient([
             new JsonMockResponse(self::document()),
             new JsonMockResponse(['status' => 404, 'code' => 0, 'message' => 'Not found.'], ['http_code' => 404]),
-        ], 'https://lpm.test/api/v1/'), self::TOKEN);
+        ]), self::ROOT, self::TOKEN);
 
         self::assertInstanceOf(Document::class, $lpm->find(self::DOCUMENT_ID));
         self::assertNull($lpm->find(self::EXAM_ID));
@@ -119,8 +133,7 @@ final class LpmTest extends TestCase
     {
         $lpm = new Lpm(new MockHttpClient(
             new JsonMockResponse(['status' => 400, 'code' => 0, 'message' => 'Unknown filter "colour" for type "exam".'], ['http_code' => 400]),
-            'https://lpm.test/api/v1/',
-        ), self::TOKEN);
+        ), self::ROOT, self::TOKEN);
 
         try {
             $lpm->packages(PackageType::Exam, ['colour' => 'red']);
@@ -138,9 +151,9 @@ final class LpmTest extends TestCase
             self::assertSame('https://lpm.test/api/v1/packages/'.self::EXAM_ID.'/download', $url);
 
             return new MockResponse((string) file_get_contents($zip));
-        }, 'https://lpm.test/api/v1/');
+        });
 
-        $lpm = new Lpm($client, self::TOKEN);
+        $lpm = new Lpm($client, self::ROOT, self::TOKEN);
         $this->files[] = $path = $lpm->download(Uuid::fromString(self::EXAM_ID));
         $this->files[] = $directory = sys_get_temp_dir().'/lpm-test-'.bin2hex(random_bytes(4));
         $this->files[] = $directory.'/audio';
@@ -153,7 +166,7 @@ final class LpmTest extends TestCase
 
     public function testDownloadToAnUnwritablePathThrows(): void
     {
-        $lpm = new Lpm(new MockHttpClient(new MockResponse('zip'), 'https://lpm.test/api/v1/'), self::TOKEN);
+        $lpm = new Lpm(new MockHttpClient(new MockResponse('zip')), self::ROOT, self::TOKEN);
 
         $this->expectException(LpmException::class);
         $this->expectExceptionMessage('Could not write');
@@ -163,7 +176,7 @@ final class LpmTest extends TestCase
 
     public function testExtractRefusesUnsafeArchives(): void
     {
-        $lpm = new Lpm(new MockHttpClient([], 'https://lpm.test/api/v1/'), self::TOKEN);
+        $lpm = new Lpm(new MockHttpClient([]), self::ROOT, self::TOKEN);
         $directory = sys_get_temp_dir().'/lpm-test-'.bin2hex(random_bytes(4));
 
         foreach ([[['../escape.html' => 'x'], 1000], [['big.bin' => str_repeat('x', 2000)], 1000]] as [$files, $limit]) {
@@ -195,9 +208,9 @@ final class LpmTest extends TestCase
 
                 return new MockResponse('', ['http_code' => 204]);
             },
-        ], 'https://lpm.test/api/v1/');
+        ]);
 
-        $lpm = new Lpm($client, self::TOKEN);
+        $lpm = new Lpm($client, self::ROOT, self::TOKEN);
         $exam = $lpm->upload($zip);
         $lpm->delete($exam);
 

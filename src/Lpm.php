@@ -18,12 +18,17 @@ readonly class Lpm
 {
     public const int MAX_EXTRACTED_BYTES = 512 * 1024 * 1024;
 
+    private string $root;
+
     private SensitiveParameterValue $token;
 
     public function __construct(
         private HttpClientInterface $lpmClient,
+        string $root,
         #[SensitiveParameter] string $token,
     ) {
+        $this->root = rtrim(trim($root), '/').'/';
+
         $token = trim($token);
         if (1 !== preg_match('/^lpm_[0-9a-f]{64}$/', $token)) {
             throw new LpmException('The LPM token is not an access token: it is "lpm_" followed by 64 hexadecimal characters.');
@@ -178,7 +183,7 @@ readonly class Lpm
     {
         $options['headers']['Authorization'] = 'Bearer '.$this->token->getValue();
 
-        return $this->lpmClient->request($method, $path, $options);
+        return $this->lpmClient->request($method, $this->root.$path, $options);
     }
 
     /** @return array<string, mixed> */

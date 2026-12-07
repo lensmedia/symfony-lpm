@@ -14,5 +14,5 @@ return static function (ContainerConfigurator $container): void {
             ->args([abstract_arg('options')])
 
         ->set(Lpm::class)
-            ->args([service('lens_lpm.http_client'), abstract_arg('token')]);
+            ->args([service('lens_lpm.http_client'), abstract_arg('root'), abstract_arg('token')]);
 };

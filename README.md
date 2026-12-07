@@ -22,7 +22,7 @@ return App::config([
 | Option | Default | |
 |---|---|---|
 | `token` | required | An LPM access token (`lpm_` and 64 hexadecimal characters), one per site, created on the LPM account page. Surrounding whitespace is ignored; anything else throws an `LpmException` without the value in it |
-| `root` | `https://lpm.lensmedia.nl/api/v1/` | The API root |
+| `root` | `https://lpm.lensmedia.nl/api/v1/` | The API root, with or without a trailing slash |
 | `timeout` | `10` | Seconds to wait for a response to start |
 | `max_duration` | `300` | Seconds a request, a download included, may take |
 

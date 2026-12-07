@@ -26,7 +26,6 @@ class LensLpmBundle extends AbstractBundle
         $container->services()
             ->get('lens_lpm.http_client')
             ->arg(0, [
-                'base_uri' => rtrim($config['root'], '/').'/',
                 'headers' => ['Accept' => 'application/json'],
                 'timeout' => $config['timeout'],
                 'max_duration' => $config['max_duration'],
@@ -34,6 +33,7 @@ class LensLpmBundle extends AbstractBundle
 
         $container->services()
             ->get(Lpm::class)
-            ->arg(1, $config['token']);
+            ->arg(1, $config['root'])
+            ->arg(2, $config['token']);
     }
 }
