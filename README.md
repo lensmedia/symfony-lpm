@@ -39,6 +39,7 @@ Inject `Lens\Bundle\LpmBundle\Lpm`.
 | `find(Package\|Uuid\|string $id)` | `?Package` | One package, `null` when LPM does not know it |
 | `download(Package\|Uuid\|string $id, ?string $path)` | `string` | Writes the zip to `$path`, or a temporary file, and returns that path |
 | `extract(string $zip, string $directory, int $maxBytes)` | | Unpacks a zip. Refuses paths outside the directory and more than `$maxBytes` unpacked (512 MB by default) |
+| `install(Package\|Uuid\|string $id, string $directory, int $maxBytes)` | | Downloads a package, unpacks it like `extract()` and deletes the zip, also on failure |
 | `upload(string $zip)` | `Package` | Uploads a package zip. Providers only |
 | `delete(Package\|Uuid\|string $id)` | | Deletes a package. Providers only, and only their own uploads |
 
@@ -49,10 +50,16 @@ matches any of its values:
 $exams = $lpm->packages(PackageType::Exam, ['course' => 'B', 'locale' => ['nl_NL', 'en_GB']]);
 $known = $lpm->findMany($ids);
 
-$zip = $lpm->download($exam);
-$lpm->extract($zip, $directory);
-unlink($zip);
+$lpm->install($exam, $directory);
 ```
+
+`types()` and the lists leave out package types this version of the bundle does not know; `find()` and
+`upload()` throw an `LpmException` for them.
+
+Install into a new directory: on failure `install()` removes a directory it created, and leaves an
+existing one as it is, possibly with part of the package in it.
+
+After `download()` and `extract()`, delete the zip yourself.
 
 Download a package each time it is used rather than keeping a copy indefinitely: downloads are how
 LPM sees which packages are still in use.
@@ -70,7 +77,13 @@ Read-only objects built from the API response. `$package->type()` returns its `P
 ## Errors
 
 A failed request throws `Exception\LpmException`, with LPM's message and the HTTP status in
-`$status`. `extract()` throws `Exception\UnsafeArchive`.
+`$status`. A lost connection or a timeout throws Symfony's
+`Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface`, a successful response that is not
+JSON its `DecodingExceptionInterface`.
+
+`extract()` and `install()` throw `Exception\UnsafeArchive` for a zip they refuse or cannot unpack.
+`install()` also throws it for a damaged package: it checks every unpacked file against its checksum
+in the zip, `extract()` does not.
 
 ## Tests
 

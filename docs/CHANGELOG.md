@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-12-07
+## 2026-12-16
 
 Requires PHP 8.4 and Symfony 8. `Lpm` replaces `LpmHttpClient` and talks to the `/api/v1/packages`
 endpoints.
@@ -26,7 +26,8 @@ endpoints.
 | `delete($package)`, returns a `bool` | `delete($package)`, throws on failure |
 | `get()`, `request()`, `stream()`, `withOptions()` | none: `Lpm` is not an HTTP client |
 
-New: `types()`, `search()`, `findMany()`, `find()` and `upload()`.
+New: `types()`, `search()`, `findMany()`, `find()`, `upload()` and `install($package, $directory)`, which
+downloads a package, unpacks it and deletes the zip.
 
 ### Packages
 
@@ -38,3 +39,4 @@ New: `types()`, `search()`, `findMany()`, `find()` and `upload()`.
 ### Errors
 
 A failed request throws `Exception\LpmException` with LPM's message and the HTTP status in `$status`.
+A lost connection or a timeout throws Symfony's `TransportExceptionInterface`.

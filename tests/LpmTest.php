@@ -11,10 +11,14 @@ use Lens\Bundle\LpmBundle\Package\Document;
 use Lens\Bundle\LpmBundle\Package\Itec\Exam;
 use Lens\Bundle\LpmBundle\PackageType;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\JsonMockResponse;
 use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\Uid\Uuid;
+use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
+use Throwable;
 use ZipArchive;
 
 final class LpmTest extends TestCase
@@ -129,6 +133,24 @@ final class LpmTest extends TestCase
         self::assertNull($lpm->find(self::EXAM_ID));
     }
 
+    public function testUnknownTypesAreLeftOutOfListsAndRefusedOnTheirOwn(): void
+    {
+        $unknown = ['id' => self::EXAM_ID, 'type' => 'hologram'];
+        $lpm = new Lpm(new MockHttpClient([
+            new JsonMockResponse(['types' => ['hologram', 'exam']]),
+            new JsonMockResponse(['items' => [$unknown, self::document()]]),
+            new JsonMockResponse($unknown),
+        ]), self::ROOT, self::TOKEN);
+
+        self::assertSame([PackageType::Exam], $lpm->types());
+        self::assertSame([self::DOCUMENT_ID], array_keys($lpm->packages()));
+
+        $this->expectException(LpmException::class);
+        $this->expectExceptionMessage('Unknown package type "hologram".');
+
+        $lpm->find(self::EXAM_ID);
+    }
+
     public function testErrorsCarryTheLpmMessage(): void
     {
         $lpm = new Lpm(new MockHttpClient(
@@ -189,6 +211,93 @@ final class LpmTest extends TestCase
         }
     }
 
+    public function testInstallExtractsAndDeletesTheZip(): void
+    {
+        $content = (string) file_get_contents($this->zip(['index.json' => '{}']));
+        $lpm = new Lpm(new MockHttpClient(new MockResponse($content)), self::ROOT, self::TOKEN);
+        $this->files[] = $directory = sys_get_temp_dir().'/lpm-test-'.bin2hex(random_bytes(4));
+        $before = self::temporaryFiles();
+
+        $lpm->install(self::EXAM_ID, $directory);
+
+        self::assertSame('{}', file_get_contents($directory.'/index.json'));
+        self::assertSame([], array_diff(self::temporaryFiles(), $before));
+    }
+
+    public function testInstallDeletesTheZipOnFailure(): void
+    {
+        $content = (string) file_get_contents($this->zip(['big.bin' => str_repeat('x', 2000)]));
+        $directory = sys_get_temp_dir().'/lpm-test-'.bin2hex(random_bytes(4));
+        $before = self::temporaryFiles();
+
+        $failures = [
+            [new JsonMockResponse(['status' => 404, 'code' => 0, 'message' => 'Not found.'], ['http_code' => 404]), LpmException::class],
+            [new MockResponse(['zip', new RuntimeException('Connection lost.')]), TransportExceptionInterface::class],
+            [new MockResponse('not a zip'), UnsafeArchive::class],
+            [new MockResponse($content), UnsafeArchive::class],
+        ];
+
+        foreach ($failures as [$response, $expected]) {
+            $thrown = null;
+
+            try {
+                new Lpm(new MockHttpClient($response), self::ROOT, self::TOKEN)->install(self::EXAM_ID, $directory, 1000);
+            } catch (Throwable $exception) {
+                $thrown = $exception;
+            }
+
+            self::assertInstanceOf($expected, $thrown);
+            self::assertDirectoryDoesNotExist($directory);
+            self::assertSame([], array_diff(self::temporaryFiles(), $before));
+        }
+    }
+
+    public function testInstallRefusesADamagedPackage(): void
+    {
+        $content = (string) file_get_contents($this->zip(['audio/' => '', 'audio/1.mp3' => 'sound', 'empty.txt' => '']));
+        $damaged = str_replace('sound', 'xxxxx', $content);
+        $directory = sys_get_temp_dir().'/lpm-test-'.bin2hex(random_bytes(4));
+
+        $lpm = new Lpm(new MockHttpClient([new MockResponse($content), new MockResponse($damaged)]), self::ROOT, self::TOKEN);
+        $lpm->install(self::EXAM_ID, $directory);
+        self::assertSame('sound', file_get_contents($directory.'/audio/1.mp3'));
+        new Filesystem()->remove($directory);
+
+        try {
+            $lpm->install(self::EXAM_ID, $directory);
+            self::fail('No exception thrown.');
+        } catch (UnsafeArchive $exception) {
+            self::assertStringContainsString('"audio/1.mp3" does not match its checksum', $exception->getMessage());
+        }
+
+        self::assertDirectoryDoesNotExist($directory);
+    }
+
+    public function testInstallRemovesOnlyADirectoryItCreated(): void
+    {
+        $conflicting = (string) file_get_contents($this->zip(['index.json' => '{}', 'index.json/1.mp3' => 'audio']));
+
+        $created = sys_get_temp_dir().'/lpm-test-'.bin2hex(random_bytes(4));
+        $this->files[] = $existing = sys_get_temp_dir().'/lpm-test-'.bin2hex(random_bytes(4));
+        mkdir($existing);
+        file_put_contents($existing.'/keep.txt', 'keep');
+
+        foreach ([$created, $existing] as $directory) {
+            $lpm = new Lpm(new MockHttpClient(new MockResponse($conflicting)), self::ROOT, self::TOKEN);
+
+            try {
+                @$lpm->install(self::EXAM_ID, $directory);
+                self::fail('No exception thrown.');
+            } catch (UnsafeArchive $exception) {
+                self::assertStringContainsString('Could not unpack', $exception->getMessage());
+            }
+        }
+
+        self::assertDirectoryDoesNotExist($created);
+        self::assertFileExists($existing.'/index.json');
+        self::assertSame('keep', file_get_contents($existing.'/keep.txt'));
+    }
+
     public function testUploadsAndDeletes(): void
     {
         $zip = $this->zip(['index.json' => '{}']);
@@ -215,6 +324,12 @@ final class LpmTest extends TestCase
         $lpm->delete($exam);
 
         self::assertSame(2, $client->getRequestsCount());
+    }
+
+    /** @return list<string> */
+    private static function temporaryFiles(): array
+    {
+        return array_values(array_filter(glob(sys_get_temp_dir().'/lpm*') ?: [], is_file(...)));
     }
 
     /**

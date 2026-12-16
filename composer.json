@@ -12,6 +12,7 @@
     "require": {
         "php": ">=8.4",
         "ext-zip": "*",
+        "symfony/filesystem": "^8.0",
         "symfony/framework-bundle": "^8.0",
         "symfony/http-client": "^8.0",
         "symfony/uid": "^8.0"

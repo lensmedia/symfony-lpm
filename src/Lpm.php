@@ -9,9 +9,13 @@ use Lens\Bundle\LpmBundle\Exception\UnsafeArchive;
 use Lens\Bundle\LpmBundle\Package\Package;
 use SensitiveParameter;
 use SensitiveParameterValue;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Uid\Uuid;
+use Symfony\Contracts\HttpClient\Exception\DecodingExceptionInterface;
+use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Symfony\Contracts\HttpClient\ResponseInterface;
+use Throwable;
 use ZipArchive;
 
 readonly class Lpm
@@ -22,6 +26,9 @@ readonly class Lpm
 
     private SensitiveParameterValue $token;
 
+    /**
+     * @throws LpmException
+     */
     public function __construct(
         private HttpClientInterface $lpmClient,
         string $root,
@@ -37,16 +44,26 @@ readonly class Lpm
         $this->token = new SensitiveParameterValue($token);
     }
 
-    /** @return list<PackageType> */
+    /**
+     * @return list<PackageType>
+     *
+     * @throws LpmException
+     * @throws TransportExceptionInterface
+     * @throws DecodingExceptionInterface
+     */
     public function types(): array
     {
-        return array_map(PackageType::from(...), $this->json('GET', 'types')['types']);
+        return array_values(array_filter(array_map(PackageType::tryFrom(...), $this->json('GET', 'types')['types'])));
     }
 
     /**
      * @param array<string, scalar|Uuid|list<scalar|Uuid>> $filter
      *
      * @return array<string, Package>
+     *
+     * @throws LpmException
+     * @throws TransportExceptionInterface
+     * @throws DecodingExceptionInterface
      */
     public function packages(?PackageType $type = null, array $filter = []): array
     {
@@ -57,6 +74,10 @@ readonly class Lpm
      * @param array<string, scalar|Uuid|list<scalar|Uuid>> $filter
      *
      * @return array<string, Package>
+     *
+     * @throws LpmException
+     * @throws TransportExceptionInterface
+     * @throws DecodingExceptionInterface
      */
     public function search(?PackageType $type = null, array $filter = []): array
     {
@@ -67,12 +88,21 @@ readonly class Lpm
      * @param list<Uuid|string> $ids
      *
      * @return array<string, Package>
+     *
+     * @throws LpmException
+     * @throws TransportExceptionInterface
+     * @throws DecodingExceptionInterface
      */
     public function findMany(array $ids): array
     {
         return [] === $ids ? [] : $this->search(filter: ['id' => $ids]);
     }
 
+    /**
+     * @throws LpmException
+     * @throws TransportExceptionInterface
+     * @throws DecodingExceptionInterface
+     */
     public function find(Package|Uuid|string $package): ?Package
     {
         $response = $this->request('GET', 'packages/'.self::id($package));
@@ -83,6 +113,10 @@ readonly class Lpm
         return Package::fromArray($this->decode($response));
     }
 
+    /**
+     * @throws LpmException
+     * @throws TransportExceptionInterface
+     */
     public function download(Package|Uuid|string $package, ?string $path = null): string
     {
         $response = $this->request('GET', 'packages/'.self::id($package).'/download');
@@ -109,6 +143,9 @@ readonly class Lpm
         return $path;
     }
 
+    /**
+     * @throws UnsafeArchive
+     */
     public function extract(string $zip, string $directory, int $maxBytes = self::MAX_EXTRACTED_BYTES): void
     {
         $archive = new ZipArchive();
@@ -139,6 +176,40 @@ readonly class Lpm
         }
     }
 
+    /**
+     * @throws LpmException
+     * @throws UnsafeArchive
+     * @throws TransportExceptionInterface
+     */
+    public function install(Package|Uuid|string $package, string $directory, int $maxBytes = self::MAX_EXTRACTED_BYTES): void
+    {
+        $zip = tempnam(sys_get_temp_dir(), 'lpm');
+        if (false === $zip) {
+            throw new LpmException('Could not create a temporary file.');
+        }
+
+        $existed = is_dir($directory);
+
+        try {
+            $this->download($package, $zip);
+            $this->extract($zip, $directory, $maxBytes);
+            self::verify($zip, $directory);
+        } catch (Throwable $exception) {
+            if (!$existed) {
+                new Filesystem()->remove($directory);
+            }
+
+            throw $exception;
+        } finally {
+            unlink($zip);
+        }
+    }
+
+    /**
+     * @throws LpmException
+     * @throws TransportExceptionInterface
+     * @throws DecodingExceptionInterface
+     */
     public function upload(string $zip): Package
     {
         $handle = fopen($zip, 'rb');
@@ -158,11 +229,38 @@ readonly class Lpm
         }
     }
 
+    /**
+     * @throws LpmException
+     * @throws TransportExceptionInterface
+     */
     public function delete(Package|Uuid|string $package): void
     {
         $response = $this->request('DELETE', 'packages/'.self::id($package));
         if (204 !== $response->getStatusCode()) {
             throw LpmException::fromResponse($response);
+        }
+    }
+
+    private static function verify(string $zip, string $directory): void
+    {
+        $archive = new ZipArchive();
+        if (true !== $archive->open($zip)) {
+            throw new UnsafeArchive(sprintf('"%s" is not a zip archive.', $zip));
+        }
+
+        try {
+            for ($i = 0; $i < $archive->numFiles; ++$i) {
+                $stat = $archive->statIndex($i);
+                if (str_ends_with($stat['name'], '/')) {
+                    continue;
+                }
+
+                if (@hash_file('crc32b', $directory.'/'.$stat['name']) !== sprintf('%08x', $stat['crc'])) {
+                    throw new UnsafeArchive(sprintf('"%s" is damaged: "%s" does not match its checksum.', $zip, $stat['name']));
+                }
+            }
+        } finally {
+            $archive->close();
         }
     }
 
@@ -205,7 +303,9 @@ readonly class Lpm
     {
         $packages = [];
         foreach ($body['items'] as $item) {
-            $packages[$item['id']] = Package::fromArray($item);
+            if (null !== PackageType::tryFrom($item['type'])) {
+                $packages[$item['id']] = Package::fromArray($item);
+            }
         }
 
         return $packages;
